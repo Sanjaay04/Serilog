@@ -1,0 +1,211 @@
+@page "/products"
+@inject IHttpClientFactory ClientFactory
+@using System.Net.Http.Json
+
+<PageTitle>Product Management POC</PageTitle>
+
+<div class="container mt-4">
+    <div class="row">
+        <div class="col-md-4">
+            <div class="card shadow-sm border-0">
+                <div class="card-header bg-primary text-white">
+                    <h5 class="mb-0">@(isEditing ? "Edit Product" : "Add New Product")</h5>
+                </div>
+                <div class="card-body">
+                    <EditForm Model="currentProduct" OnValidSubmit="HandleSubmit">
+                        <DataAnnotationsValidator />
+                        <div class="mb-3">
+                            <label class="form-label">Product Name</label>
+                            <InputText @bind-Value="currentProduct.Name" class="form-control" placeholder="Enter name" />
+                            <ValidationMessage For="@(() => currentProduct.Name)" />
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Price ($)</label>
+                            <InputNumber @bind-Value="currentProduct.Price" class="form-control" step="0.01" />
+                            <ValidationMessage For="@(() => currentProduct.Price)" />
+                        </div>
+                        <div class="d-grid gap-2">
+                            <button type="submit" class="btn btn-success">
+                                @(isEditing ? "Update Product" : "Save Product")
+                            </button>
+                            @if (isEditing)
+                            {
+                                <button type="button" class="btn btn-secondary" @onclick="CancelEdit">Cancel</button>
+                            }
+                        </div>
+                    </EditForm>
+                </div>
+            </div>
+
+            @if (!string.IsNullOrEmpty(statusMessage))
+            {
+                <div class="alert alert-info mt-3 shadow-sm">
+                    @statusMessage
+                </div>
+            }
+        </div>
+
+        <div class="col-md-8">
+            <div class="card shadow-sm border-0">
+                <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0">Product Inventory</h5>
+                    <button class="btn btn-sm btn-light" @onclick="LoadProducts">
+                        <i class="bi bi-arrow-clockwise"></i> Refresh
+                    </button>
+                </div>
+                <div class="card-body p-0">
+                    <table class="table table-hover mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th class="ps-3">ID</th>
+                                <th>Name</th>
+                                <th>Price</th>
+                                <th class="text-end pe-3">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @if (products == null)
+                            {
+                                <tr>
+                                    <td colspan="4" class="text-center py-4">
+                                        <div class="spinner-border text-primary" role="status">
+                                            <span class="visually-hidden">Loading...</span>
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                            else if (!products.Any())
+                            {
+                                <tr>
+                                    <td colspan="4" class="text-center py-4 text-muted">No products found.</td>
+                                </tr>
+                            }
+                            else
+                            {
+                                @foreach (var p in products)
+                                {
+                                    <tr>
+                                        <td class="ps-3">@p.Id</td>
+                                        <td>@p.Name</td>
+                                        <td>@p.Price.ToString("C")</td>
+                                        <td class="text-end pe-3">
+                                            <button class="btn btn-sm btn-outline-primary" @onclick="() => StartEdit(p)">Edit</button>
+                                            <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteProduct(p.Id)">Delete</button>
+                                        </td>
+                                    </tr>
+                                }
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private List<Product> products = new();
+    private Product currentProduct = new();
+    private bool isEditing = false;
+    private string statusMessage = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadProducts();
+    }
+
+    private async Task LoadProducts()
+    {
+        statusMessage = "Loading products...";
+        var http = ClientFactory.CreateClient("API");
+        try
+        {
+            products = (await http.GetFromJsonAsync<List<Product>>("api/product")) ?? new();
+            statusMessage = $"Loaded {products.Count} products.";
+        }
+        catch (Exception ex)
+        {
+            statusMessage = "Error loading products: " + ex.Message;
+        }
+    }
+
+    private async Task HandleSubmit()
+    {
+        var http = ClientFactory.CreateClient("API");
+        try
+        {
+            if (isEditing)
+            {
+                var response = await http.PutAsJsonAsync($"api/product/{currentProduct.Id}", currentProduct);
+                if (response.IsSuccessStatusCode)
+                {
+                    statusMessage = "Product updated successfully!";
+                    isEditing = false;
+                    currentProduct = new();
+                }
+                else
+                {
+                    statusMessage = "Update failed: " + await response.Content.ReadAsStringAsync();
+                }
+            }
+            else
+            {
+                var response = await http.PostAsJsonAsync("api/product", currentProduct);
+                if (response.IsSuccessStatusCode)
+                {
+                    statusMessage = "Product created successfully!";
+                    currentProduct = new();
+                }
+                else
+                {
+                    statusMessage = "Create failed: " + await response.Content.ReadAsStringAsync();
+                }
+            }
+            await LoadProducts();
+        }
+        catch (Exception ex)
+        {
+            statusMessage = "Error: " + ex.Message;
+        }
+    }
+
+    private void StartEdit(Product p)
+    {
+        currentProduct = new Product { Id = p.Id, Name = p.Name, Price = p.Price };
+        isEditing = true;
+        statusMessage = "Editing product #" + p.Id;
+    }
+
+    private void CancelEdit()
+    {
+        currentProduct = new();
+        isEditing = false;
+        statusMessage = "Edit cancelled.";
+    }
+
+    private async Task DeleteProduct(int id)
+    {
+        var http = ClientFactory.CreateClient("API");
+        try
+        {
+            var response = await http.DeleteAsync($"api/product/{id}");
+            if (response.IsSuccessStatusCode)
+            {
+                statusMessage = "Product deleted successfully!";
+                await LoadProducts();
+            }
+        }
+        catch (Exception ex)
+        {
+            statusMessage = "Error deleting: " + ex.Message;
+        }
+    }
+
+    public class Product
+    {
+        public int Id { get; set; }
+        [System.ComponentModel.DataAnnotations.Required]
+        public string Name { get; set; } = string.Empty;
+        public decimal Price { get; set; }
+    }
+}
